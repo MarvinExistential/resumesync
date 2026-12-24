@@ -78,5 +78,7 @@ FEW_SHOT_HISTORY = [
         role="model",
         parts=[types.Part.from_text(text="Bruise")],
     )
+
+    # zi hao was here
 ]
 
