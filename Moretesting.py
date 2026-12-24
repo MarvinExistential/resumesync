@@ -1,0 +1,3 @@
+class Moretesting:
+
+    HelloWorld("print")
