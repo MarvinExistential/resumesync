@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Resume Tracker",
+  "version": "2.0",
+  "action": { "default_title": "Open Resume Tracker" },
+  "background": { "service_worker": "background.js" },
+  "side_panel": { "default_path": "panel.html" },
+  "permissions": ["sidePanel", "scripting", "tabs", "storage", "unlimitedStorage"],
+  "host_permissions": ["<all_urls>"]
+}
