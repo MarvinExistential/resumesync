@@ -139,14 +139,17 @@ async function remove(resume) {
 function vaultItem(resume, i) {
   const name = el("input", { value: resume.name, ariaLabel: "Resume name", maxLength: 60,
     onchange: (e) => { resume.name = e.target.value.trim() || resume.file; e.target.value = resume.name; persist(); } });
-  const base = el("button", { className: "action", textContent: i ? "Set as base" : "Current base", disabled: !i,
+  const base = el("button", { className: "action small", textContent: i ? "Set as base" : "Current base", disabled: !i,
     onclick: () => { [resumes[0], resumes[i]] = [resumes[i], resumes[0]]; persist(); show("resume"); } });
-  const del = el("button", { className: "action", textContent: "Delete", onclick: () => {
-    if (del.textContent === "Delete") return (del.textContent = "Click again to delete");
-    del.disabled = true;
-    remove(resume);
-  } });
-  return card(i ? `Resume ${i + 1}` : "Base resume", name, el("div", { textContent: `File: ${resume.file}` }), base, del);
+  const trash = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v5M14 11v5"/></svg>';
+  const del = el("button", { className: "action small", innerHTML: trash, title: "Delete resume", ariaLabel: `Delete ${resume.name}`,
+    onclick: () => {
+      if (!del.dataset.confirm) { del.dataset.confirm = "yes"; del.textContent = "Delete?"; return; }
+      del.disabled = true;
+      remove(resume);
+    },
+    onblur: () => { delete del.dataset.confirm; del.innerHTML = trash; } });
+  return card(i ? `Resume ${i + 1}` : "Base resume", name, el("div", { textContent: `File: ${resume.file}` }), el("div", { className: "row" }, base, del));
 }
 
 function field(label, value, onchange, type = "text") {

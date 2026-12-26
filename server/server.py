@@ -75,7 +75,8 @@ def pick_resume(readable, job):
     if len(readable) == 1:
         return 0, ""
     resumes = "\n\n".join(f"RESUME {i}:\n{text[:12000]}" for i, (_, text) in enumerate(readable))
-    response = gemini_client().models.generate_content(
+    client = gemini_client()
+    response = client.models.generate_content(
         model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
         contents=(
             "Choose the one resume whose experience and skills best fit this job posting. "
