@@ -5,3 +5,5 @@
 !.env.example
 server/postings/*
 server/uploads/*
+server/__pycache__/*
+sample.pdf

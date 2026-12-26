@@ -18,3 +18,5 @@ input[type=file] { border:0; padding:0; }
 img { max-width:100%; }
 .resume-preview { margin:8px 0 0; white-space:pre-wrap; font:inherit; color:#17202b; }
 #status { color:#53606d; }
+.row { display:flex; gap:8px; margin-top:8px; }
+.action.small { display:inline-flex; align-items:center; justify-content:center; width:auto; min-width:36px; margin:0; padding:5px 10px; font-size:13px; }
