@@ -1,9 +1,9 @@
 const SERVER = "http://127.0.0.1:5000";
 const main = document.querySelector("main");
-let apps = [], resumes = [], extra = "", tailored = null, job = null, screen = "summary", selected = null;
+let apps = [], resumes = [], extra = "", tailored = null, mode = "best", job = null, screen = "summary", selected = null;
 
 const say = (text = "") => (document.getElementById("status").textContent = text);
-const persist = () => chrome.storage.local.set({ apps, resumes, extra, tailored }).catch(() => say("Couldn't save your changes."));
+const persist = () => chrome.storage.local.set({ apps, resumes, extra, tailored, mode }).catch(() => say("Couldn't save your changes."));
 
 function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
@@ -40,6 +40,7 @@ function readPage() {
   const head = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="script-src 'none'"><base href="${document.baseURI.replace(/"/g, "%22")}">`;
   return {
     title, company, url: location.href,
+    text: document.body.innerText.slice(0, 8000),
     tasks: section(/responsibilit|duties|what you.ll do|the role/i),
     reqs: section(/requirement|qualification|what you.ll (need|bring)|skills|who you are/i),
     html: "<!DOCTYPE html>\n" + copy.outerHTML.replace(/<head[^>]*>/i, (m) => m + head),
@@ -70,11 +71,11 @@ async function tailor() {
     const res = await fetch(SERVER + "/tailor", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ resume: resumes[0], job, extra }),
+      body: JSON.stringify({ resumes: (mode === "base" ? resumes.slice(0, 1) : resumes).map((r) => r.file), job: { ...job, html: undefined }, extra }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Tailoring failed.");
-    tailored = { resume: data.tailored_resume, changes: data.key_changes, source: resumes[0], job: `${job.title} · ${job.company}` };
+    tailored = { resume: data.tailored_resume, changes: data.key_changes, source: resumes.find((r) => r.file === data.chosen)?.name || data.chosen, reason: data.reason, job: `${job.title} · ${job.company}` };
     await persist();
     show("result");
     say("Resume tailored.");
@@ -106,19 +107,46 @@ async function track(resume) {
   say(note);
 }
 
-async function upload(file) {
-  if (!file) return;
-  if (!/\.(pdf|docx)$/i.test(file.name) || file.size > 5 * 1024 * 1024) return say("Choose a PDF or DOCX up to 5 MB.");
-  say("Uploading…");
-  const body = new FormData();
-  body.append("resume", file);
+async function upload(files) {
+  let added = 0;
+  for (const file of files) {
+    if (!/\.(pdf|docx)$/i.test(file.name) || file.size > 5 * 1024 * 1024) { say(`Skipped ${file.name}: use a PDF or DOCX up to 5 MB.`); continue; }
+    say(`Uploading ${file.name}…`);
+    const body = new FormData();
+    body.append("resume", file);
+    try {
+      const saved = await send("/upload", { body });
+      resumes.push({ file: saved, name: file.name.replace(/\.[^.]+$/, "") });
+      added++;
+    } catch { say("Upload failed. Check that server.py is running."); }
+  }
+  if (!added) return;
+  await persist();
+  show("resume");
+  say(added === 1 ? "Resume added to your vault." : `${added} resumes added to your vault.`);
+}
+
+async function remove(resume) {
   try {
-    const name = await send("/upload", { body });
-    resumes.unshift(name);
-    await persist();
-    show("resume");
-    say("Resume uploaded.");
-  } catch { say("Upload failed. Check that server.py is running."); }
+    await send("/delete", { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ resume: resume.file }) });
+  } catch { return say("Couldn't delete. Check that server.py is running."); }
+  resumes = resumes.filter((r) => r !== resume);
+  await persist();
+  show("resume");
+  say(`Deleted ${resume.name}.`);
+}
+
+function vaultItem(resume, i) {
+  const name = el("input", { value: resume.name, ariaLabel: "Resume name", maxLength: 60,
+    onchange: (e) => { resume.name = e.target.value.trim() || resume.file; e.target.value = resume.name; persist(); } });
+  const base = el("button", { className: "action", textContent: i ? "Set as base" : "Current base", disabled: !i,
+    onclick: () => { [resumes[0], resumes[i]] = [resumes[i], resumes[0]]; persist(); show("resume"); } });
+  const del = el("button", { className: "action", textContent: "Delete", onclick: () => {
+    if (del.textContent === "Delete") return (del.textContent = "Click again to delete");
+    del.disabled = true;
+    remove(resume);
+  } });
+  return card(i ? `Resume ${i + 1}` : "Base resume", name, el("div", { textContent: `File: ${resume.file}` }), base, del);
 }
 
 function field(label, value, onchange, type = "text") {
@@ -154,15 +182,20 @@ const views = {
     action("Save to tracker", () => track()),
   ],
   resume: () => {
-    const drop = card("Base resume (required)", resumes[0] ? `Using ${resumes[0]}` : "Drop PDF or DOCX here",
-      el("input", { type: "file", accept: ".pdf,.docx", ariaLabel: "Base resume", onchange: (e) => upload(e.target.files[0]) }));
-    drop.ondrop = (e) => upload(e.dataTransfer.files[0]);
+    const drop = card("Add resumes to your vault", "Drop PDF or DOCX files here",
+      el("input", { type: "file", accept: ".pdf,.docx", multiple: true, ariaLabel: "Add resumes", onchange: (e) => upload([...e.target.files]) }));
+    drop.ondrop = (e) => upload([...e.dataTransfer.files]);
+    const choice = el("select", { ariaLabel: "Resume to tailor", onchange: (e) => { mode = e.target.value; persist(); } },
+      new Option("Best fit for this posting (automatic)", "best", false, mode === "best"),
+      new Option("Always use my base resume", "base", false, mode === "base"));
     const generate = action("Generate tailored resume", tailor, true);
     generate.disabled = !resumes.length;
     return [
       el("h1", { textContent: "Tailor for this posting" }), drop,
       card("Extra experiences, skills, projects (optional)", el("textarea", { rows: 4, value: extra, placeholder: "Paste any text, formatted or not", onchange: (e) => { extra = e.target.value; persist(); } })),
-      stretch("Stretch: resume vault", `Saved: ${resumes.join(", ") || "none yet"}`, "Best-fit picking is not connected yet."),
+      el("h1", { textContent: `Resume vault (${resumes.length})` }),
+      ...resumes.map(vaultItem),
+      card("Resume to tailor", choice),
       generate,
     ];
   },
@@ -174,11 +207,12 @@ const views = {
     return [
       el("h1", { textContent: "Your tailored resume" }),
       card("For", tailored?.job || "No tailored resume yet"),
+      card("Based on", tailored?.source || "Not available", tailored?.reason || ""),
       card("Preview", el("pre", { className: "resume-preview", textContent: tailored?.resume || "Generate a resume to preview it here." })),
       card("Key changes", list(tailored?.changes || [], "No change summary available.")),
       card("Download format", format),
       download,
-      action("Use and track application", () => track(resumes[0]), true),
+      action("Use and track application", () => track(tailored?.source), true),
       action("Back to edit inputs", () => show("resume")),
     ];
   },
@@ -241,8 +275,10 @@ document.querySelectorAll("nav button").forEach((b) => (b.onclick = () => (b.dat
 chrome.tabs.onActivated.addListener(refresh);
 chrome.tabs.onUpdated.addListener((id, info, tab) => { if (tab.active && info.status === "complete") refresh(); });
 
-chrome.storage.local.get(["apps", "resumes", "extra", "tailored"]).then((data) => {
-  ({ apps = [], resumes = [], extra = "", tailored = null } = data);
+chrome.storage.local.get(["apps", "resumes", "extra", "tailored", "mode"]).then((data) => {
+  ({ apps = [], resumes = [], extra = "", tailored = null, mode = "best" } = data);
+  // Older versions stored plain file names
+  resumes = resumes.map((r) => (typeof r === "string" ? { file: r, name: r.replace(/\.[^.]+$/, "") } : r));
   show("summary");
   refresh();
 });
