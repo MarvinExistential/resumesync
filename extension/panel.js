@@ -125,6 +125,25 @@ function field(label, value, onchange, type = "text") {
   return card(label, el("input", { type, value, ariaLabel: label, onchange: (e) => { onchange(e.target.value); persist(); } }));
 }
 
+async function saveAs(format) {
+  say("Preparing download…");
+  try {
+    const res = await fetch(SERVER + "/export", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: tailored.resume, format }),
+    });
+    if (!res.ok) throw new Error();
+    const url = URL.createObjectURL(await res.blob());
+    // Keep the file available while the Save As window is open
+    setTimeout(() => URL.revokeObjectURL(url), 10 * 60 * 1000);
+    await chrome.downloads.download({ url, filename: `tailored-resume.${format}`, saveAs: true });
+    say();
+  } catch (error) {
+    say(/cancell?ed/i.test(error.message) ? "Download cancelled." : "Download failed. Check that server.py is running.");
+  }
+}
+
 const views = {
   summary: () => [
     el("h1", { textContent: job ? `${job.title} · ${job.company}` : "Open a job posting" }),
@@ -148,20 +167,16 @@ const views = {
     ];
   },
   result: () => {
-    const download = action("Download tailored resume", () => {
-      if (!tailored) return;
-      const blob = new Blob([tailored.resume], { type: "text/markdown;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const link = el("a", { href: url, download: "tailored-resume.md" });
-      link.click();
-      URL.revokeObjectURL(url);
-    }, true);
-    download.disabled = !tailored;
+    const format = el("select", { ariaLabel: "Download format" },
+      new Option("Word (.docx)", "docx"), new Option("PDF (.pdf)", "pdf"), new Option("Markdown (.md)", "md"));
+    const download = action("Download tailored resume", () => saveAs(format.value), true);
+    download.disabled = format.disabled = !tailored;
     return [
       el("h1", { textContent: "Your tailored resume" }),
       card("For", tailored?.job || "No tailored resume yet"),
       card("Preview", el("pre", { className: "resume-preview", textContent: tailored?.resume || "Generate a resume to preview it here." })),
       card("Key changes", list(tailored?.changes || [], "No change summary available.")),
+      card("Download format", format),
       download,
       action("Use and track application", () => track(resumes[0]), true),
       action("Back to edit inputs", () => show("resume")),

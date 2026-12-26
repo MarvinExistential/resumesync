@@ -4,12 +4,14 @@ from datetime import datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request, send_file
 from google import genai
 from google.genai import types
 from pypdf import PdfReader
 from docx import Document
 from werkzeug.utils import secure_filename
+
+from export import MIMETYPES, export_resume
 
 UPLOADS = Path(__file__).parent / "uploads"
 UPLOADS.mkdir(exist_ok=True)
@@ -188,6 +190,20 @@ BASE RESUME:
     except Exception:
         app.logger.exception("Gemini resume tailoring failed")
         return jsonify(error="Resume tailoring failed. Check the Gemini key and server logs."), 502
+
+
+@app.post("/export")
+def export():
+    if not extension_origin():
+        return jsonify(error="Request not allowed."), 403
+
+    data = request.get_json(silent=True) or {}
+    text, fmt = data.get("text"), data.get("format")
+    if not isinstance(text, str) or not text.strip() or fmt not in MIMETYPES:
+        return jsonify(error="Nothing to export, or unknown format."), 400
+
+    return send_file(export_resume(text, fmt), mimetype=MIMETYPES[fmt],
+                     as_attachment=True, download_name=f"tailored-resume.{fmt}")
 
 
 if __name__ == "__main__":
