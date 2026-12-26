@@ -11,6 +11,7 @@ from pypdf import PdfReader
 from docx import Document
 from werkzeug.utils import secure_filename
 
+from csv_log import log_application
 from export import MIMETYPES, export_resume
 
 UPLOADS = Path(__file__).parent / "uploads"
@@ -156,6 +157,21 @@ def posting():
 
     target.write_text(html, encoding="utf-8", errors="replace")
     return jsonify(saved_as=target.name)
+
+
+@app.post("/log")
+def log():
+    if not extension_origin():
+        return jsonify(error="Request not allowed."), 403
+
+    data = request.get_json(silent=True) or {}
+    if not data.get("title") or not data.get("url"):
+        return jsonify(error="A position name and URL are required."), 400
+    try:
+        log_application(*(data.get(key) for key in ("title", "url", "posted", "applied", "status")))
+    except PermissionError:
+        return jsonify(error="Close applications.csv in Excel, then reopen this panel."), 423
+    return jsonify(logged=True)
 
 
 @app.post("/tailor")
