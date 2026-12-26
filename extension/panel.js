@@ -1,9 +1,9 @@
 const SERVER = "http://127.0.0.1:5000";
 const main = document.querySelector("main");
-let apps = [], resumes = [], extra = "", job = null, screen = "summary", selected = null;
+let apps = [], resumes = [], extra = "", tailored = null, job = null, screen = "summary", selected = null;
 
 const say = (text = "") => (document.getElementById("status").textContent = text);
-const persist = () => chrome.storage.local.set({ apps, resumes, extra }).catch(() => say("Couldn't save your changes."));
+const persist = () => chrome.storage.local.set({ apps, resumes, extra, tailored }).catch(() => say("Couldn't save your changes."));
 
 function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
@@ -61,6 +61,30 @@ async function send(path, options) {
   return data.saved_as;
 }
 
+async function tailor() {
+  if (!resumes.length || !job) return say("Choose a resume and open a job posting.");
+  say("Tailoring your resume with Gemini…");
+  const generate = document.querySelector(".primary");
+  if (generate) generate.disabled = true;
+  try {
+    const res = await fetch(SERVER + "/tailor", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ resume: resumes[0], job, extra }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Tailoring failed.");
+    tailored = { resume: data.tailored_resume, changes: data.key_changes, source: resumes[0], job: `${job.title} · ${job.company}` };
+    await persist();
+    show("result");
+    say("Resume tailored.");
+  } catch (error) {
+    say(error.message || "Tailoring failed. Check that server.py is running.");
+  } finally {
+    if (screen === "resume" && generate) generate.disabled = false;
+  }
+}
+
 async function track(resume) {
   say("Saving…");
   const page = await readTab();
@@ -101,6 +125,25 @@ function field(label, value, onchange, type = "text") {
   return card(label, el("input", { type, value, ariaLabel: label, onchange: (e) => { onchange(e.target.value); persist(); } }));
 }
 
+async function saveAs(format) {
+  say("Preparing download…");
+  try {
+    const res = await fetch(SERVER + "/export", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: tailored.resume, format }),
+    });
+    if (!res.ok) throw new Error();
+    const url = URL.createObjectURL(await res.blob());
+    // Keep the file available while the Save As window is open
+    setTimeout(() => URL.revokeObjectURL(url), 10 * 60 * 1000);
+    await chrome.downloads.download({ url, filename: `tailored-resume.${format}`, saveAs: true });
+    say();
+  } catch (error) {
+    say(/cancell?ed/i.test(error.message) ? "Download cancelled." : "Download failed. Check that server.py is running.");
+  }
+}
+
 const views = {
   summary: () => [
     el("h1", { textContent: job ? `${job.title} · ${job.company}` : "Open a job posting" }),
@@ -114,7 +157,7 @@ const views = {
     const drop = card("Base resume (required)", resumes[0] ? `Using ${resumes[0]}` : "Drop PDF or DOCX here",
       el("input", { type: "file", accept: ".pdf,.docx", ariaLabel: "Base resume", onchange: (e) => upload(e.target.files[0]) }));
     drop.ondrop = (e) => upload(e.dataTransfer.files[0]);
-    const generate = action("Generate tailored resume", () => show("result"), true);
+    const generate = action("Generate tailored resume", tailor, true);
     generate.disabled = !resumes.length;
     return [
       el("h1", { textContent: "Tailor for this posting" }), drop,
@@ -124,12 +167,16 @@ const views = {
     ];
   },
   result: () => {
-    const download = action("Download");
-    download.disabled = true;
+    const format = el("select", { ariaLabel: "Download format" },
+      new Option("Word (.docx)", "docx"), new Option("PDF (.pdf)", "pdf"), new Option("Markdown (.md)", "md"));
+    const download = action("Download tailored resume", () => saveAs(format.value), true);
+    download.disabled = format.disabled = !tailored;
     return [
       el("h1", { textContent: "Your tailored resume" }),
-      card("Preview", "Resume tailoring is not connected yet."),
-      card("Key changes", "Changes will be listed here."),
+      card("For", tailored?.job || "No tailored resume yet"),
+      card("Preview", el("pre", { className: "resume-preview", textContent: tailored?.resume || "Generate a resume to preview it here." })),
+      card("Key changes", list(tailored?.changes || [], "No change summary available.")),
+      card("Download format", format),
       download,
       action("Use and track application", () => track(resumes[0]), true),
       action("Back to edit inputs", () => show("resume")),
@@ -194,8 +241,8 @@ document.querySelectorAll("nav button").forEach((b) => (b.onclick = () => (b.dat
 chrome.tabs.onActivated.addListener(refresh);
 chrome.tabs.onUpdated.addListener((id, info, tab) => { if (tab.active && info.status === "complete") refresh(); });
 
-chrome.storage.local.get(["apps", "resumes", "extra"]).then((data) => {
-  ({ apps = [], resumes = [], extra = "" } = data);
+chrome.storage.local.get(["apps", "resumes", "extra", "tailored"]).then((data) => {
+  ({ apps = [], resumes = [], extra = "", tailored = null } = data);
   show("summary");
   refresh();
 });

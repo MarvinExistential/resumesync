@@ -16,4 +16,5 @@ h1 { font-size:21px; margin:12px 0; overflow-wrap:anywhere; }
 input, select, textarea { width:100%; margin-top:4px; padding:6px; border:1px solid #d5dbe1; border-radius:4px; font:inherit; }
 input[type=file] { border:0; padding:0; }
 img { max-width:100%; }
+.resume-preview { margin:8px 0 0; white-space:pre-wrap; font:inherit; color:#17202b; }
 #status { color:#53606d; }
