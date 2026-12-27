@@ -1,0 +1,33 @@
+Build the tracker feature for resumesync, my Python + Chrome extension project for job applications. Read the existing code first, especially the tracker tab, and follow its structure and conventions.
+
+GOAL
+Each time I apply to a posting, add one row to a .csv file.
+
+COLUMNS (in this order)
+1. Position name
+2. Post link
+3. Date posted
+4. Date applied
+5. Application status: Applied, Accepted for interview, Rejected or Ghosted
+6. Hiring manager / company contact
+7. Tailored resume file path
+8. Post screenshot file path
+
+CORE RULE
+A blank field is better than a wrong one. If a value is missing, ambiguous or fails a sanity check, leave it empty for user to fill in. Never guess or invent.
+
+SANITY CHECKS
+- Position name: must read like a job title (e.g. "Mechanical Design Intern"). Reject page headings, slogans, company names, button text or whole sentences such as "Join our team!" or "Apply now".
+- Post link: must point to the specific posting, not a search results page, home page or confirmation page. Strip tracking parameters only if the link still works without them.
+- Dates: use YYYY-MM-DD. Convert relative dates like "3 days ago" using the capture date, but leave vague ones like "30+ days ago" blank. Date posted can't be later than date applied.
+- Status: default to Applied. Only I change it after that.
+- Contact: record only a name, email or phone number clearly given as a contact for this posting. Don't construct email addresses or pick up generic site footer details.
+- File paths: record a path only if the file exists. Use the resume actually tailored for this posting.
+
+BEHAVIOUR
+- Capture the posting details and screenshot while the posting is still open, before the page changes on submission.
+- Log automatically only when a submission is clearly detected. Also give me a "Log application" button for when it isn't.
+- Let me view and edit every field in the tracker tab. Never overwrite my edits.
+- Warn me before adding a duplicate posting.
+- Handle commas, quotes, line breaks and non-English characters so the CSV opens correctly in Excel. Stop scraped text from being run as a spreadsheet formula.
+- If the CSV can't be written (e.g. it's open in Excel), keep the entry and retry instead of losing it.
