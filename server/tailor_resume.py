@@ -51,6 +51,13 @@ class TailorResume:
         file.save(target)
         return target.name
 
+    def saved(self):
+        """Names of the readable resumes already in the uploads folder, newest first."""
+        files = [p for p in self.uploads.iterdir()
+                 if p.is_file() and p.suffix.lower() in {".pdf", ".docx"}
+                 and not p.name.startswith("~$")]  # skip Word's lock files
+        return [p.name for p in sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)]
+
     def delete(self, name):
         if not isinstance(name, str) or Path(name).name != name or Path(name).suffix.lower() not in ALLOWED:
             raise ValueError("Unknown resume.")

@@ -59,6 +59,12 @@ def upload():
     return jsonify(saved_as=resumes.upload(request.files.get("resume")))
 
 
+# POST, so the extensions-only check above also protects the file names
+@app.post("/resumes")
+def saved_resumes():
+    return jsonify(resumes=resumes.saved())
+
+
 @app.post("/delete")
 def delete_resume():
     name = body().get("resume")

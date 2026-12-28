@@ -142,6 +142,31 @@ async function track(resume) {
   say(note);
 }
 
+// Adds resumes already in the server's uploads folder to the vault. The first one is the base.
+let loaded = false, synced = false, syncing = false;
+async function syncVault() {
+  if (!loaded || synced || syncing) return;
+  syncing = true;
+  try {
+    const res = await fetch(SERVER + "/resumes", { method: "POST" });
+    if (!res.ok) return;
+    const { resumes: files } = await res.json();
+    synced = true;
+    const missing = files.filter((file) => !resumes.some((r) => r.file === file));
+    if (!missing.length) return;
+    // Appended, so a base you already chose stays the base
+    resumes.push(...missing.map((file) => ({ file, name: file.replace(/\.[^.]+$/, "") })));
+    await persist();
+    // Don't redraw the page while you're typing in it
+    if (screen === "resume" && !document.activeElement?.matches("input, textarea")) main.replaceChildren(...views.resume());
+    say(`Loaded ${missing.length} saved resume${missing.length === 1 ? "" : "s"} into your vault.`);
+  } catch {
+    // server.py isn't running yet; the next check tries again
+  } finally {
+    syncing = false;
+  }
+}
+
 async function upload(files) {
   let added = 0;
   for (const file of files) {
@@ -151,7 +176,10 @@ async function upload(files) {
     body.append("resume", file);
     try {
       const saved = await send("/upload", { body });
-      resumes.push({ file: saved, name: file.name.replace(/\.[^.]+$/, "") });
+      const name = file.name.replace(/\.[^.]+$/, "");
+      const existing = resumes.find((r) => r.file === saved); // the folder sync may have added it already
+      if (existing) existing.name = name;
+      else resumes.push({ file: saved, name });
       added++;
     } catch { say("Upload failed. Check that server.py is running."); }
   }
@@ -335,10 +363,14 @@ document.querySelectorAll("nav button").forEach((b) => (b.onclick = () => show(b
 // Indeed swaps jobs without reloading the page, so keep checking what is on screen.
 // Gemini is only called when the posting actually changes.
 setInterval(refresh, 800);
+// Keeps trying until server.py answers once, in case it starts after the panel opens
+setInterval(syncVault, 3000);
 
 chrome.storage.local.get(["apps", "resumes", "extra", "tailored", "mode"]).then((data) => {
   ({ apps = [], resumes = [], extra = "", tailored = null, mode = "best" } = data);
   // Older versions stored plain file names
   resumes = resumes.map((r) => (typeof r === "string" ? { file: r, name: r.replace(/\.[^.]+$/, "") } : r));
   show("summary");
+  loaded = true;
+  syncVault();
 });
