@@ -1,6 +1,9 @@
 const SERVER = "http://127.0.0.1:5000";
 const main = document.querySelector("main");
 let apps = [], resumes = [], extra = "", tailored = null, mode = "best", job = null, screen = "summary", selected = null;
+// seen = what the last check read, shown = the posting on screen, summaries = AI results by posting
+let seen = "", shown = "", reading = false;
+const summaries = new Map();
 
 const say = (text = "") => (document.getElementById("status").textContent = text);
 const persist = () => chrome.storage.local.set({ apps, resumes, extra, tailored, mode }).catch(() => say("Couldn't save your changes."));
@@ -16,43 +19,74 @@ const list = (items, empty) => (items.length ? el("ul", {}, ...items.map((t) => 
 const action = (text, onclick, primary) => el("button", { className: "action" + (primary ? " primary" : ""), textContent: text, onclick });
 
 // Runs inside the web page
-function readPage() {
+function readPage(withHtml) {
+  const first = (...selectors) => selectors.map((s) => document.querySelector(s)).find((n) => n?.textContent.trim());
+  // Indeed's search page shows one job in a side pane, and its h1 is the search heading, not the job title
+  const description = first('[data-testid="viewjob-job-content"] .react-native-html-content', "#jobDescriptionText");
   let title = document.querySelector("h1")?.innerText.trim() || document.title;
   let company = document.querySelector('meta[property="og:site_name"]')?.content || location.hostname;
+  let structured = "";
   for (const s of document.querySelectorAll('script[type="application/ld+json"]')) {
     try {
       const found = [JSON.parse(s.textContent)].flat().find((d) => d["@type"] === "JobPosting");
-      if (found) { title = found.title || title; company = found.hiringOrganization?.name || company; }
+      if (!found) continue;
+      title = found.title || title;
+      company = found.hiringOrganization?.name || company;
+      const spaced = String(found.description || "").replace(/<\/(p|li|h\d|div)>|<br\s*\/?>/gi, "$&\n");
+      structured = new DOMParser().parseFromString(spaced, "text/html").body.textContent.trim();
     } catch {}
   }
-  const nodes = [...document.querySelectorAll("h1,h2,h3,h4,strong,b,p,ul,ol")];
-  const section = (pattern) => {
-    for (let i = 0; i < nodes.length; i++) {
-      const text = nodes[i].innerText.trim();
-      if (text.length > 80 || !pattern.test(text)) continue;
-      const found = nodes.slice(i + 1, i + 6).find((n) => /^(UL|OL)$/.test(n.tagName));
-      if (found) return [...found.children].map((li) => li.innerText.trim()).filter(Boolean).slice(0, 6);
-    }
-    return [];
-  };
-  const copy = document.documentElement.cloneNode(true);
-  copy.querySelectorAll("script,noscript,iframe,object,embed,base,meta[http-equiv],meta[charset]").forEach((n) => n.remove());
-  const head = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="script-src 'none'"><base href="${document.baseURI.replace(/"/g, "%22")}">`;
-  return {
+  // textContent, not innerText: Indeed hides this header once you scroll down, and innerText is then empty
+  title = first('[data-testid="vj-job-title"]', '[data-testid="jobsearch-JobInfoHeader-title"]')?.textContent.replace(/\s*- job post\s*$/, "").trim() || title;
+  company = first('[data-testid="company-info-metadata"] a', '[data-testid="inlineHeader-companyName"]', '[data-testid="company-info-metadata"]')?.textContent.split(/[·•]/)[0].trim() || company;
+  const indeed = /(^|\.)indeed\./.test(location.hostname);
+  const page = {
     title, company, url: location.href,
-    text: document.body.innerText.slice(0, 8000),
-    tasks: section(/responsibilit|duties|what you.ll do|the role/i),
-    reqs: section(/requirement|qualification|what you.ll (need|bring)|skills|who you are/i),
-    html: "<!DOCTYPE html>\n" + copy.outerHTML.replace(/<head[^>]*>/i, (m) => m + head),
+    // True when we know this is a job description, so it is safe to summarize automatically
+    posting: Boolean(description || structured),
+    // On Indeed, never fall back to the whole page: it is mostly other jobs
+    text: (description?.innerText.trim() || structured || (indeed ? "" : document.body.innerText)).slice(0, 30000),
   };
+  if (withHtml) {
+    const copy = document.documentElement.cloneNode(true);
+    copy.querySelectorAll("script,noscript,iframe,object,embed,base,meta[http-equiv],meta[charset]").forEach((n) => n.remove());
+    const head = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="script-src 'none'"><base href="${document.baseURI.replace(/"/g, "%22")}">`;
+    page.html = "<!DOCTYPE html>\n" + copy.outerHTML.replace(/<head[^>]*>/i, (m) => m + head);
+  }
+  return page;
 }
 
-async function readTab() {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+async function readTab(withHtml = false) {
   try {
-    const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: readPage });
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: readPage, args: [withHtml] });
     return { ...result, windowId: tab.windowId };
   } catch { return null; }
+}
+
+const renderSummary = () => { if (screen === "summary") main.replaceChildren(...views.summary()); };
+
+async function summarize(key, posting) {
+  summaries.set(key, { loading: true });
+  renderSummary();
+  try {
+    const res = await fetch(SERVER + "/summarize", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: posting.title, company: posting.company, text: posting.text }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error);
+    summaries.set(key, { tasks: data.tasks, reqs: data.requirements });
+  } catch (error) {
+    const offline = error instanceof TypeError || error instanceof SyntaxError;
+    summaries.set(key, { error: offline ? "Couldn't summarize. Check that server.py is running." : error.message });
+  }
+  // You may have clicked another job while Gemini was working
+  if (key !== shown) return;
+  const { tasks, reqs } = summaries.get(key);
+  job = { ...job, tasks, reqs };
+  renderSummary();
 }
 
 async function send(path, options) {
@@ -64,6 +98,7 @@ async function send(path, options) {
 
 async function tailor() {
   if (!resumes.length || !job) return say("Choose a resume and open a job posting.");
+  const posting = job; // stays the same even if you click another job while this runs
   say("Tailoring your resume with Gemini…");
   const generate = document.querySelector(".primary");
   if (generate) generate.disabled = true;
@@ -71,11 +106,11 @@ async function tailor() {
     const res = await fetch(SERVER + "/tailor", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ resumes: (mode === "base" ? resumes.slice(0, 1) : resumes).map((r) => r.file), job: { ...job, html: undefined }, extra }),
+      body: JSON.stringify({ resumes: (mode === "base" ? resumes.slice(0, 1) : resumes).map((r) => r.file), job: posting, extra }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Tailoring failed.");
-    tailored = { resume: data.tailored_resume, changes: data.key_changes, source: resumes.find((r) => r.file === data.chosen)?.name || data.chosen, reason: data.reason, job: `${job.title} · ${job.company}` };
+    tailored = { resume: data.tailored_resume, changes: data.key_changes, source: resumes.find((r) => r.file === data.chosen)?.name || data.chosen, reason: data.reason, job: `${posting.title} · ${posting.company}` };
     await persist();
     show("result");
     say("Resume tailored.");
@@ -88,7 +123,7 @@ async function tailor() {
 
 async function track(resume) {
   say("Saving…");
-  const page = await readTab();
+  const page = await readTab(true);
   if (!page) return say("This page can't be saved. Open a job posting first.");
   let entry = apps.find((a) => a.url === page.url);
   if (!entry) {
@@ -176,14 +211,20 @@ async function saveAs(format) {
 }
 
 const views = {
-  summary: () => [
-    el("h1", { textContent: job ? `${job.title} · ${job.company}` : "Open a job posting" }),
-    card("On-duty tasks", list(job?.tasks || [], "None found on this page.")),
-    card("Requirements / qualifications", list(job?.reqs || [], "None found on this page.")),
-    stretch("Stretch: gap check", "Not connected yet."),
-    action("Tailor my resume", () => show("resume"), true),
-    action("Save to tracker", () => track()),
-  ],
+  summary: () => {
+    const summary = summaries.get(shown);
+    const waiting = !job ? "Click a job posting to summarize it." : summary?.loading ? "Reading the whole posting…" : summary?.error || "Not summarized yet.";
+    const section = (title, items) => card(title, items ? list(items, "None listed in this posting.") : waiting);
+    return [
+      el("h1", { textContent: job ? `${job.title} · ${job.company}` : "Open a job posting" }),
+      section("On-duty tasks", summary?.tasks),
+      section("Requirements / qualifications", summary?.reqs),
+      ...(job && (!summary || summary.error) ? [action(summary ? "Try again" : "Summarize this page", () => summarize(shown, job))] : []),
+      stretch("Stretch: gap check", "Not connected yet."),
+      action("Tailor my resume", () => show("resume"), true),
+      action("Save to tracker", () => track()),
+    ];
+  },
   resume: () => {
     const drop = card("Add resumes to your vault", "Drop PDF or DOCX files here",
       el("input", { type: "file", accept: ".pdf,.docx", multiple: true, ariaLabel: "Add resumes", onchange: (e) => upload([...e.target.files]) }));
@@ -269,19 +310,35 @@ function show(name) {
 }
 
 async function refresh() {
-  job = await readTab();
-  if (screen === "summary") show("summary");
+  if (reading) return;
+  reading = true;
+  try {
+    const page = await readTab();
+    const key = !page?.text ? "" : page.posting ? [page.title, page.company, page.text].join("\n") : page.url;
+    // Wait until two checks in a row match, so a half-loaded job isn't sent to Gemini
+    if (key !== seen) { seen = key; return; }
+    const changed = key !== shown;
+    shown = key;
+    if (changed && summaries.get(key)?.error) summaries.delete(key);
+    const summary = summaries.get(key);
+    job = key ? { ...page, tasks: summary?.tasks, reqs: summary?.reqs } : null;
+    if (!changed) return;
+    if (page?.posting && !summary) summarize(key, job);
+    else renderSummary();
+  } finally {
+    reading = false;
+  }
 }
 
-document.querySelectorAll("nav button").forEach((b) => (b.onclick = () => (b.dataset.tab === "summary" ? (show("summary"), refresh()) : show(b.dataset.tab))));
+document.querySelectorAll("nav button").forEach((b) => (b.onclick = () => show(b.dataset.tab)));
 ["dragover", "drop"].forEach((t) => window.addEventListener(t, (e) => e.preventDefault()));
-chrome.tabs.onActivated.addListener(refresh);
-chrome.tabs.onUpdated.addListener((id, info, tab) => { if (tab.active && info.status === "complete") refresh(); });
+// Indeed swaps jobs without reloading the page, so keep checking what is on screen.
+// Gemini is only called when the posting actually changes.
+setInterval(refresh, 800);
 
 chrome.storage.local.get(["apps", "resumes", "extra", "tailored", "mode"]).then((data) => {
   ({ apps = [], resumes = [], extra = "", tailored = null, mode = "best" } = data);
   // Older versions stored plain file names
   resumes = resumes.map((r) => (typeof r === "string" ? { file: r, name: r.replace(/\.[^.]+$/, "") } : r));
   show("summary");
-  refresh();
 });
