@@ -41,6 +41,19 @@ def posting():
     return jsonify(saved_as=summarizer.save_posting(data.get("title"), data["html"]))
 
 
+@app.post("/summarize")
+def summarize():
+    try:
+        return jsonify(summarizer.summarize(body()))
+    except RuntimeError as error:
+        return jsonify(error=str(error)), 503
+    except ValueError:
+        raise
+    except Exception:
+        app.logger.exception("Gemini summary failed")
+        return jsonify(error="Summarizing failed. Check the Gemini key and server logs."), 502
+
+
 @app.post("/upload")
 def upload():
     return jsonify(saved_as=resumes.upload(request.files.get("resume")))
